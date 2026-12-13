@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Mediarium",
+        "description": "Enter your Mediarium server URL and API key.",
+        "data": {
+          "url": "Mediarium URL",
+          "api_key": "API Key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to Mediarium. Check the URL and network access."
+    }
+  }
+}

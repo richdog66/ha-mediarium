@@ -1,0 +1,57 @@
+search_media:
+  name: Search media
+  description: Search for movies or TV shows in Mediarium.
+  fields:
+    query:
+      name: Query
+      description: Movie or TV show title to search for.
+      required: true
+      example: "Dune"
+      selector:
+        text:
+    media_type:
+      name: Media type
+      description: Filter results by movies, TV shows, or both.
+      required: false
+      default: "multi"
+      selector:
+        select:
+          options:
+            - label: "Movies & TV"
+              value: "multi"
+            - label: "Movies only"
+              value: "movie"
+            - label: "TV shows only"
+              value: "tv"
+
+request_media:
+  name: Request media
+  description: Submit a download request for a movie or TV show in Mediarium.
+  fields:
+    media_type:
+      name: Media type
+      description: Whether the requested item is a movie or TV show.
+      required: true
+      selector:
+        select:
+          options:
+            - label: "Movie"
+              value: "movie"
+            - label: "TV Show"
+              value: "tv"
+    tmdb_id:
+      name: TMDB ID
+      description: The Movie Database (TMDB) ID for the title.
+      required: true
+      example: 438631
+      selector:
+        number:
+          min: 1
+          mode: box
+    seasons:
+      name: Seasons
+      description: Specific season number or list of season numbers to request (TV shows only). Omit for all seasons.
+      required: false
+      example: "[1, 2]"
+      selector:
+        object:
