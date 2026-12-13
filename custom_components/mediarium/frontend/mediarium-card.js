@@ -5,13 +5,14 @@
   class MediariumCard extends HTMLElement {
     setConfig(config) {
       this.config = {
-        title: config.title || "Mediarium",
-        active_sensor: config.active_sensor || "sensor.mediarium_active_requests",
-        results_sensor: config.results_sensor || "sensor.mediarium_search_results",
-        query_entity: config.query_entity || "text.mediarium_search_query",
-        search_script: config.search_script || "button.mediarium_search",
-        clear_on_request: config.clear_on_request !== false,
-      };
+      title: config.title || "Mediarium",
+      active_sensor: config.active_sensor || "sensor.mediarium_active_requests",
+      results_sensor: config.results_sensor || "sensor.mediarium_search_results",
+      query_entity: config.query_entity || "text.mediarium_search_query",
+      search_script: config.search_script || "button.mediarium_search",
+      max_results: Number(config.max_results) > 0 ? Number(config.max_results) : 8,
+      clear_on_request: config.clear_on_request !== false,
+    };
       this._busy = false;
     }
 
@@ -164,7 +165,10 @@
           rawResults = [];
         }
       }
-      const results = Array.isArray(rawResults) ? rawResults : [];
+      const results = (Array.isArray(rawResults) ? rawResults : []).slice(
+        0,
+        this.config.max_results
+      );
       const resultsContainer = this.querySelector("#med-results-section");
 
       if (results.length > 0) {
@@ -272,6 +276,74 @@
         results_sensor: "sensor.mediarium_search_results",
         query_entity: "text.mediarium_search_query",
         search_script: "button.mediarium_search",
+        max_results: 8,
+        clear_on_request: true,
+      };
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          {
+            name: "max_results",
+            selector: {
+              number: {
+                min: 1,
+                max: 25,
+                mode: "box",
+              },
+            },
+          },
+          {
+            name: "clear_on_request",
+            selector: {
+              boolean: {},
+            },
+          },
+          {
+            name: "active_sensor",
+            selector: {
+              entity: {
+                domain: "sensor",
+              },
+            },
+          },
+          {
+            name: "results_sensor",
+            selector: {
+              entity: {
+                domain: "sensor",
+              },
+            },
+          },
+          {
+            name: "query_entity",
+            selector: {
+              entity: {
+                domain: ["text", "input_text"],
+              },
+            },
+          },
+          {
+            name: "search_script",
+            selector: {
+              entity: {
+                domain: ["button", "script"],
+              },
+            },
+          },
+        ],
+        computeLabel: (schema) => {
+          const labels = {
+            max_results: "Max Search Results (1–25)",
+            clear_on_request: "Clear Results After Requesting",
+            active_sensor: "Active Requests Sensor",
+            results_sensor: "Search Results Sensor",
+            query_entity: "Search Query Entity",
+            search_script: "Search Button / Script",
+          };
+          return labels[schema.name] || schema.name;
+        },
       };
     }
   }

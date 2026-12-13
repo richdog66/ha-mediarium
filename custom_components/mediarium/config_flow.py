@@ -43,7 +43,7 @@ class MediariumConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         schema = vol.Schema(
             {
-                vol.Required(CONF_URL, default="http://mediarium:8080"): str,
+                vol.Required(CONF_URL, default="http://mediarium:8264"): str,
                 vol.Optional(CONF_API_KEY, default=""): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
                 ),

@@ -191,6 +191,30 @@ class MediariumClient:
             ]
         return []
 
+    async def _get_root_folder(self, prefix: str, fallback: str) -> str:
+        """Fetch the first configured root folder path from Radarr or Sonarr."""
+        try:
+            folders = await self._get_json(f"/{prefix}/api/v3/rootfolder")
+            if isinstance(folders, list) and folders:
+                first_path = folders[0].get("path")
+                if first_path:
+                    return str(first_path)
+        except Exception as err:
+            _LOGGER.debug("Could not fetch %s root folders, using fallback %s: %s", prefix, fallback, err)
+        return fallback
+
+    async def _get_quality_profile_id(self, prefix: str, fallback: int = 1) -> int:
+        """Fetch the first configured quality profile ID from Radarr or Sonarr."""
+        try:
+            profiles = await self._get_json(f"/{prefix}/api/v3/qualityprofile")
+            if isinstance(profiles, list) and profiles:
+                first_id = profiles[0].get("id")
+                if first_id is not None:
+                    return int(first_id)
+        except Exception as err:
+            _LOGGER.debug("Could not fetch %s quality profiles, using fallback %s: %s", prefix, fallback, err)
+        return fallback
+
     async def async_create_request(
         self,
         media_type: str,
@@ -207,14 +231,16 @@ class MediariumClient:
             lookup = await self._find_series_lookup(tmdb_id)
             raw_seasons = lookup.get("seasons") if isinstance(lookup.get("seasons"), list) else []
             built_seasons = self._apply_seasons(raw_seasons, selected_seasons)
+            root_folder = await self._get_root_folder("sonarr", "/data/shows")
+            quality_profile_id = lookup.get("qualityProfileId") or await self._get_quality_profile_id("sonarr", 1)
 
             payload: dict[str, Any] = {
                 **(lookup if isinstance(lookup, dict) else {}),
                 "title": lookup.get("title") or f"Series {tmdb_id}",
                 "tvdbId": lookup.get("tvdbId") or tmdb_id,
                 "tmdbId": lookup.get("tmdbId") or tmdb_id,
-                "qualityProfileId": lookup.get("qualityProfileId") or 1,
-                "rootFolderPath": "/data/shows",
+                "qualityProfileId": quality_profile_id,
+                "rootFolderPath": root_folder,
                 "monitored": True,
                 "seasonFolder": True,
                 "seasons": built_seasons,
@@ -251,13 +277,15 @@ class MediariumClient:
                     return await self._put_json(f"/sonarr/api/v3/series/{existing['id']}", updated)
                 return existing or {"status": "already_exists", "tmdbId": tmdb_id}
 
+        root_folder = await self._get_root_folder("radarr", "/data/movies")
+        quality_profile_id = int(lookup.get("qualityProfileId") or await self._get_quality_profile_id("radarr", 1))
         lookup = await self._find_movie_lookup(tmdb_id)
         payload = {
             **(lookup if isinstance(lookup, dict) else {}),
             "title": lookup.get("title") or f"Movie {tmdb_id}",
             "tmdbId": int(lookup.get("tmdbId") or tmdb_id),
-            "qualityProfileId": int(lookup.get("qualityProfileId") or 1),
-            "rootFolderPath": "/data/movies",
+            "qualityProfileId": quality_profile_id,
+            "rootFolderPath": root_folder,
             "monitored": True,
             "minimumAvailability": lookup.get("minimumAvailability") or "released",
             "addOptions": {

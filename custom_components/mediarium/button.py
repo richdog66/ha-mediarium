@@ -54,7 +54,7 @@ class MediariumSearchButton(ButtonEntity):
                 blocking=True,
                 return_response=True,
             )
-            results = (search_out or {}).get("results", [])[:8]
+            results = (search_out or {}).get("results", [])[:25]
 
             self.hass.bus.async_fire(
                 "mediarium_search_updated",

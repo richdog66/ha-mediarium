@@ -3,7 +3,7 @@
 Home Assistant integration and custom Lovelace card for [Mediarium](https://github.com/richdog66/ha-mediarium) — search and request movies and TV shows directly from your dashboard.
 
 ## Features
-- Track active and completed media requests (`sensor.mediarium_active_requests`, `sensor.mediarium_completed_requests`)
+- Track active media downloads (`sensor.mediarium_active_requests`)
 - Search movies and TV shows directly from Home Assistant (`mediarium.search_media`)
 - Request movies or specific TV seasons (`mediarium.request_media`)
 - Includes a built-in Lovelace card (`custom:mediarium-card`) that auto-registers on install

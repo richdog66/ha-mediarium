@@ -50,19 +50,6 @@ class MediariumActiveRequestsSensor(CoordinatorEntity[MediariumCoordinator], Sen
         }
 
 
-class MediariumCompletedRequestsSensor(CoordinatorEntity[MediariumCoordinator], SensorEntity):
-    _attr_name = "Mediarium Completed Requests"
-    _attr_icon = "mdi:check-circle-outline"
-
-    def __init__(self, coordinator: MediariumCoordinator, entry_id: str) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry_id}_completed_requests"
-
-    @property
-    def native_value(self) -> int:
-        return int(self.coordinator.data.get("completed", 0))
-
-
 class MediariumSearchResultsSensor(SensorEntity):
     _attr_name = "Mediarium Search Results"
     _attr_icon = "mdi:movie-search"

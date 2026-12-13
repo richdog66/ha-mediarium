@@ -134,12 +134,10 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         in_progress = sum(1 for item in tracked if not item.get("downloaded"))
-        completed = sum(1 for item in tracked if item.get("downloaded"))
 
         return {
             "count": len(tracked),
             "in_progress": in_progress,
-            "completed": completed,
             "items": tracked,
             "all_tracked": tracked,
         }
