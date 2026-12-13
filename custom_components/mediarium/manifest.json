@@ -1,6 +1,7 @@
 {
   "domain": "mediarium",
   "name": "Mediarium",
+  "categories": ["media_entertainment"],
   "codeowners": ["@richdog66"],
   "config_flow": true,
   "dependencies": ["frontend", "http"],

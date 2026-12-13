@@ -23,6 +23,7 @@ URL_BASE = "/mediarium_static"
 CARD_JS_URL = f"{URL_BASE}/mediarium-card.js"
 
 DOMAIN = "mediarium"
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.TEXT, Platform.BUTTON]
 
 SERVICE_SEARCH = "search_media"
