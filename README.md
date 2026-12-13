@@ -7,6 +7,8 @@ Home Assistant integration and custom Lovelace card for [Mediarium](https://gith
 - Search movies and TV shows directly from Home Assistant (`mediarium.search_media`)
 - Request movies or specific TV seasons (`mediarium.request_media`)
 - Includes a built-in Lovelace card (`custom:mediarium-card`) that auto-registers on install
+- max_results (default 8): Number of search results to display (1–25)
+- clear_on_request (default true): Clear search results after submitting a request
 
 ## Installation
 1. Open **HACS** (or **Settings > Marketplace**) in Home Assistant.
