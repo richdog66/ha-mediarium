@@ -3,17 +3,25 @@
   window.__mediariumCardDefined = true;
 
   class MediariumCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+    }
+
     setConfig(config) {
       this.config = {
-      title: config.title || "Mediarium",
-      active_sensor: config.active_sensor || "sensor.mediarium_active_requests",
-      results_sensor: config.results_sensor || "sensor.mediarium_search_results",
-      query_entity: config.query_entity || "text.mediarium_search_query",
-      search_script: config.search_script || "button.mediarium_search",
-      max_results: Number(config.max_results) > 0 ? Number(config.max_results) : 8,
-      clear_on_request: config.clear_on_request !== false,
-    };
+        title: config.title || "Mediarium",
+        active_sensor: config.active_sensor || "sensor.mediarium_active_requests",
+        results_sensor: config.results_sensor || "sensor.mediarium_search_results",
+        query_entity: config.query_entity || "text.mediarium_search_query",
+        search_script: config.search_script || "button.mediarium_search",
+        max_results: Number(config.max_results) > 0 ? Number(config.max_results) : 8,
+        clear_on_request: config.clear_on_request !== false,
+      };
       this._busy = false;
+      if (!this.content) {
+        this._renderShell();
+      }
     }
 
     set hass(hass) {
@@ -25,8 +33,8 @@
     }
 
     _renderShell() {
-      this.innerHTML = `
-        <ha-card>
+      this.shadowRoot.innerHTML = `
+        <ha-card style="background: rgba(var(--rgb-card-background-color, 30, 30, 30), 0.04); backdrop-filter: blur(8px);">
           <div style="padding: 20px 16px 16px;">
             <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center;">
               <input
@@ -54,11 +62,11 @@
           </div>
         </ha-card>
       `;
-      this.content = this.querySelector("div");
+      this.content = this.shadowRoot.querySelector("div");
 
-      const input = this.querySelector("#med-q");
-      const btn = this.querySelector("#med-search-btn");
-      const clearBtn = this.querySelector("#med-clear-btn");
+      const input = this.shadowRoot.querySelector("#med-q");
+      const btn = this.shadowRoot.querySelector("#med-search-btn");
+      const clearBtn = this.shadowRoot.querySelector("#med-clear-btn");
 
       const runSearch = async () => {
         const q = input.value.trim();
@@ -91,10 +99,13 @@
     }
 
     async _clearResults() {
-      const input = this.querySelector("#med-q");
+      const input = this.shadowRoot.querySelector("#med-q");
       if (input) input.value = "";
-      const resultsContainer = this.querySelector("#med-results-section");
-      if (resultsContainer) resultsContainer.innerHTML = "";
+      const resultsContainer = this.shadowRoot.querySelector("#med-results-section");
+      if (resultsContainer) {
+        resultsContainer.innerHTML = "";
+        this._lastResultsSig = "";
+      }
 
       if (this._hass) {
         try {
@@ -116,15 +127,25 @@
       if (result.mediaType !== "tv") return "";
       const seasons = Array.isArray(result.seasons) && result.seasons.length > 0
         ? result.seasons
-        : [1, 2, 3, 4, 5];
+        : Array.from({ length: 5 }, (_, i) => i + 1);
+      const owned = new Set(
+        Array.isArray(result.availableSeasons) ? result.availableSeasons.map(Number) : []
+      );
+      const allOwned = seasons.length > 0 && seasons.every((s) => owned.has(Number(s)));
+
       return `
         <select
           class="med-season-select"
           data-idx="${idx}"
           style="padding: 6px 8px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font-size: 12px;"
         >
-          <option value="all">All Seasons</option>
-          ${seasons.map((s) => `<option value="${s}">Season ${s}</option>`).join("")}
+          <option value="all" ${allOwned ? "disabled" : ""}>All Seasons</option>
+          ${seasons
+            .map((s) => {
+              const isOwned = owned.has(Number(s));
+              return `<option value="${s}" ${isOwned ? "disabled" : ""}>Season ${s}${isOwned ? " (Available)" : ""}</option>`;
+            })
+            .join("")}
         </select>
       `;
     }
@@ -157,72 +178,88 @@
       if (!this._hass) return;
 
       const resultsState = this._hass.states[this.config.results_sensor];
-      let rawResults = resultsState?.attributes?.results || [];
-      if (typeof rawResults === "string") {
-        try {
-          rawResults = JSON.parse(rawResults);
-        } catch {
-          rawResults = [];
-        }
-      }
-      const results = (Array.isArray(rawResults) ? rawResults : []).slice(
-        0,
-        this.config.max_results
-      );
-      const resultsContainer = this.querySelector("#med-results-section");
+      const rawAttr = resultsState?.attributes?.results;
+      const resultsSig = `${resultsState?.last_updated || ""}|${this.config.max_results}|${
+        typeof rawAttr === "string" ? rawAttr : JSON.stringify(rawAttr || [])
+      }`;
 
-      if (results.length > 0) {
-        resultsContainer.innerHTML = `
-          <div style="font-size: 12px; font-weight: 600; opacity: 0.7; margin-bottom: 6px; text-transform: uppercase;">
-            Search Results
-          </div>
-          ${results
-            .map(
-              (r, idx) => `
-              <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--divider-color); gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                  ${this._posterHtml(r.poster || r.posterPath, r.title)}
-                  <div style="min-width: 0;">
-                    <div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                      ${r.title || "Untitled"} ${r.year ? `(${r.year})` : ""}
-                    </div>
-                    <div style="font-size: 12px; opacity: 0.7;">
-                      ${r.mediaType === "tv" ? "TV Show" : "Movie"} · TMDB ${r.tmdbId}
+      if (resultsSig !== this._lastResultsSig) {
+        this._lastResultsSig = resultsSig;
+
+        let rawResults = rawAttr || [];
+        if (typeof rawResults === "string") {
+          try {
+            rawResults = JSON.parse(rawResults);
+          } catch {
+            rawResults = [];
+          }
+        }
+        const results = (Array.isArray(rawResults) ? rawResults : []).slice(
+          0,
+          this.config.max_results
+        );
+        const resultsContainer = this.shadowRoot.querySelector("#med-results-section");
+
+        if (results.length > 0) {
+          resultsContainer.innerHTML = `
+            <div style="font-size: 12px; font-weight: 600; opacity: 0.7; margin-bottom: 6px; text-transform: uppercase;">
+              Search Results
+            </div>
+            ${results
+              .map(
+                (r, idx) => `
+                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--divider-color); gap: 8px;">
+                  <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    ${this._posterHtml(r.poster || r.posterPath, r.title)}
+                    <div style="min-width: 0;">
+                      <div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                        ${r.title || "Untitled"} ${r.year ? `(${r.year})` : ""}
+                      </div>
+                      <div style="font-size: 12px; opacity: 0.7;">
+                        ${r.mediaType === "tv" ? "TV Show" : "Movie"} · TMDB ${r.tmdbId}
+                      </div>
                     </div>
                   </div>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                    ${
+                      r.available
+                        ? `<span style="padding: 6px 12px; border-radius: 6px; border: 1px solid var(--success-color, #4caf50); color: var(--success-color, #4caf50); font-weight: 600; font-size: 13px; white-space: nowrap;">
+                            Available
+                          </span>`
+                        : `${this._seasonSelectorHtml(r, idx)}
+                          <button
+                            class="med-req-btn"
+                            data-idx="${idx}"
+                            data-type="${r.mediaType}"
+                            data-id="${r.tmdbId}"
+                            style="padding: 6px 12px; border-radius: 6px; border: 1px solid var(--primary-color); background: transparent; color: var(--primary-color); font-weight: 600; cursor: pointer; white-space: nowrap;"
+                          >
+                            Request
+                          </button>`
+                    }
+                  </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-                  ${this._seasonSelectorHtml(r, idx)}
-                  <button
-                    class="med-req-btn"
-                    data-idx="${idx}"
-                    data-type="${r.mediaType}"
-                    data-id="${r.tmdbId}"
-                    style="padding: 6px 12px; border-radius: 6px; border: 1px solid var(--primary-color); background: transparent; color: var(--primary-color); font-weight: 600; cursor: pointer; white-space: nowrap;"
-                  >
-                    Request
-                  </button>
-                </div>
-              </div>
-            `
-            )
-            .join("")}
-        `;
+              `
+              )
+              .join("")}
+          `;
 
-        resultsContainer.querySelectorAll(".med-req-btn").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const idx = btn.dataset.idx;
-            const selectEl = resultsContainer.querySelector(`.med-season-select[data-idx="${idx}"]`);
-            this._requestItem(btn.dataset.type, btn.dataset.id, btn, selectEl?.value);
+          resultsContainer.querySelectorAll(".med-req-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const idx = btn.dataset.idx;
+              const selectEl = resultsContainer.querySelector(`.med-season-select[data-idx="${idx}"]`);
+              const seasonVal = selectEl ? selectEl.value : "all";
+              this._requestItem(btn.dataset.type, btn.dataset.id, btn, seasonVal);
+            });
           });
-        });
-      } else {
-        resultsContainer.innerHTML = "";
+        } else if (resultsContainer) {
+          resultsContainer.innerHTML = "";
+        }
       }
 
       const activeState = this._hass.states[this.config.active_sensor];
       const tracked = activeState?.attributes?.all_tracked || [];
-      const activeContainer = this.querySelector("#med-active-section");
+      const activeContainer = this.shadowRoot.querySelector("#med-active-section");
 
       if (tracked.length === 0) {
         activeContainer.innerHTML = `

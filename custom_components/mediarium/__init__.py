@@ -60,6 +60,26 @@ def _extract_seasons(series_obj: dict[str, Any]) -> list[int]:
         numbers = list(range(1, count + 1))
     return sorted(numbers)
 
+def _extract_available_seasons(series_obj: dict[str, Any] | None) -> list[int]:
+    if not isinstance(series_obj, dict):
+        return []
+    seasons_raw = series_obj.get("seasons")
+    available: list[int] = []
+    if isinstance(seasons_raw, list):
+        for s in seasons_raw:
+            if not isinstance(s, dict) or s.get("seasonNumber") is None:
+                continue
+            num = int(s["seasonNumber"])
+            if num <= 0:
+                continue
+            stats = s.get("statistics") or {}
+            pct = float(stats.get("percentOfEpisodes") or 0.0)
+            files = int(stats.get("episodeFileCount") or 0)
+            total = int(stats.get("totalEpisodeCount") or 0)
+            if pct >= 100.0 or (total > 0 and files >= total):
+                if num not in available:
+                    available.append(num)
+    return sorted(available)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
@@ -83,31 +103,81 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         query: str = call.data["query"]
         media_type: str = call.data.get("media_type", "multi")
         results: list[dict[str, Any]] = []
+
         if media_type in ("movie", "multi"):
+            existing_movies: dict[int, dict[str, Any]] = {}
+            try:
+                for em in await client.async_get_radarr_movies():
+                    if isinstance(em, dict) and em.get("tmdbId") is not None:
+                        existing_movies[int(em["tmdbId"])] = em
+            except Exception:
+                pass
+
             for m in await client.async_search_movies(query):
+                tmdb_id = m.get("tmdbId") or m.get("id")
+                existing = existing_movies.get(int(tmdb_id)) if tmdb_id is not None else None
+                is_available = bool(
+                    (existing and existing.get("hasFile"))
+                    or m.get("hasFile")
+                )
                 results.append(
                     {
                         "mediaType": "movie",
-                        "tmdbId": m.get("tmdbId") or m.get("id"),
+                        "tmdbId": tmdb_id,
                         "title": m.get("title"),
                         "year": m.get("year") or (m.get("releaseDate") or "")[:4],
                         "poster": _extract_poster(m, entry.data[CONF_URL], "movie"),
                         "overview": m.get("overview", ""),
+                        "available": is_available,
                     }
                 )
+
         if media_type in ("tv", "multi"):
+            existing_series_tmdb: dict[int, dict[str, Any]] = {}
+            existing_series_tvdb: dict[int, dict[str, Any]] = {}
+            try:
+                for es in await client.async_get_sonarr_series():
+                    if isinstance(es, dict):
+                        if es.get("tmdbId") is not None:
+                            existing_series_tmdb[int(es["tmdbId"])] = es
+                        if es.get("tvdbId") is not None:
+                            existing_series_tvdb[int(es["tvdbId"])] = es
+            except Exception:
+                pass
+
             for s in await client.async_search_tv(query):
+                tmdb_id = s.get("tmdbId") or s.get("id")
+                tvdb_id = s.get("tvdbId")
+                existing = (
+                    (existing_series_tmdb.get(int(tmdb_id)) if tmdb_id is not None else None)
+                    or (existing_series_tvdb.get(int(tvdb_id)) if tvdb_id is not None else None)
+                )
+                stats = (existing or s).get("statistics") or {}
+                episode_file_count = int(stats.get("episodeFileCount") or 0)
+                total_episode_count = int(stats.get("totalEpisodeCount") or 0)
+                percent_of_episodes = float(stats.get("percentOfEpisodes") or 0.0)
+
+                if percent_of_episodes >= 100.0:
+                    is_available = True
+                elif total_episode_count > 0 and episode_file_count >= total_episode_count:
+                    is_available = True
+                else:
+                    is_available = False
+
                 results.append(
                     {
                         "mediaType": "tv",
-                        "tmdbId": s.get("tmdbId") or s.get("id"),
+                        "tmdbId": tmdb_id,
                         "title": s.get("title") or s.get("name"),
                         "year": s.get("year") or (s.get("firstAirDate") or "")[:4],
                         "poster": _extract_poster(s, entry.data[CONF_URL], "tv"),
                         "overview": s.get("overview", ""),
                         "seasons": _extract_seasons(s),
+                        "availableSeasons": _extract_available_seasons(existing or s),
+                        "available": is_available,
                     }
                 )
+
         return {"results": results}
 
     async def handle_request_media(call: ServiceCall) -> None:
