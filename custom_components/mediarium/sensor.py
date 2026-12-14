@@ -22,7 +22,6 @@ async def async_setup_entry(
     async_add_entities(
         [
             MediariumActiveRequestsSensor(coordinator, entry.entry_id),
-            MediariumCompletedRequestsSensor(coordinator, entry.entry_id),
             MediariumSearchResultsSensor(entry.entry_id),
         ]
     )
