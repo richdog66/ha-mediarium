@@ -208,19 +208,19 @@
             ${results
               .map(
                 (r, idx) => `
-                <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--divider-color); gap: 8px;">
-                  <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--divider-color); gap: 8px;">
+                  <div style="display: flex; align-items: center; gap: 10px; flex: 1 1 180px; min-width: 0;">
                     ${this._posterHtml(r.poster || r.posterPath, r.title)}
-                    <div style="min-width: 0;">
+                    <div style="min-width: 0; flex: 1;">
                       <div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                         ${r.title || "Untitled"} ${r.year ? `(${r.year})` : ""}
                       </div>
-                      <div style="font-size: 12px; opacity: 0.7;">
+                      <div style="font-size: 12px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                         ${r.mediaType === "tv" ? "TV Show" : "Movie"} · TMDB ${r.tmdbId}
                       </div>
                     </div>
                   </div>
-                  <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                  <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto;">
                     ${
                       r.available
                         ? `<span style="padding: 6px 12px; border-radius: 6px; border: 1px solid var(--success-color, #4caf50); color: var(--success-color, #4caf50); font-weight: 600; font-size: 13px; white-space: nowrap;">
