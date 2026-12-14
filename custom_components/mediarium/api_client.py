@@ -10,8 +10,13 @@ _LOGGER = logging.getLogger(__name__)
 
 class MediariumClient:
     def __init__(self, session: ClientSession, base_url: str, api_key: str = "") -> None:
+        cleaned_url = base_url.rstrip("/")
+        for suffix in ("/radarr", "/sonarr", "/lidarr"):
+            if cleaned_url.lower().endswith(suffix):
+                cleaned_url = cleaned_url[: -len(suffix)]
+                break
         self._session = session
-        self._base_url = base_url.rstrip("/")
+        self._base_url = cleaned_url
         self._api_key = api_key
 
     def _headers(self) -> dict[str, str]:
@@ -137,6 +142,28 @@ class MediariumClient:
                     return s
         return {}
 
+    async def _get_root_folder(self, prefix: str, fallback: str) -> str:
+        try:
+            folders = await self._get_json(f"/{prefix}/api/v3/rootfolder")
+            if isinstance(folders, list) and folders:
+                first_path = folders[0].get("path")
+                if first_path:
+                    return str(first_path)
+        except Exception as err:
+            _LOGGER.debug("Could not fetch %s root folders, using fallback %s: %s", prefix, fallback, err)
+        return fallback
+
+    async def _get_quality_profile_id(self, prefix: str, fallback: int = 1) -> int:
+        try:
+            profiles = await self._get_json(f"/{prefix}/api/v3/qualityprofile")
+            if isinstance(profiles, list) and profiles:
+                first_id = profiles[0].get("id")
+                if first_id is not None:
+                    return int(first_id)
+        except Exception as err:
+            _LOGGER.debug("Could not fetch %s quality profiles, using fallback %s: %s", prefix, fallback, err)
+        return fallback
+
     async def _trigger_movie_search(self, movie_id: int | None, tmdb_id: int) -> None:
         target_id = movie_id
         if target_id is None:
@@ -162,6 +189,54 @@ class MediariumClient:
             )
         except Exception as err:
             _LOGGER.warning("Failed to trigger MoviesSearch for movieId=%s: %s", target_id, err)
+
+    async def _trigger_series_search(
+        self,
+        series_id: int | None,
+        tvdb_id: int | None,
+        tmdb_id: int,
+        selected_seasons: list[int] | None,
+    ) -> None:
+        target_id = series_id
+        if target_id is None:
+            series_list = await self.async_get_sonarr_series()
+            match = next(
+                (
+                    s for s in series_list
+                    if isinstance(s, dict)
+                    and s.get("id") is not None
+                    and (
+                        (tvdb_id and int(s.get("tvdbId") or 0) == int(tvdb_id))
+                        or (tmdb_id and int(s.get("tmdbId") or 0) == int(tmdb_id))
+                    )
+                ),
+                None,
+            )
+            if match is not None:
+                target_id = int(match["id"])
+
+        if target_id is None:
+            _LOGGER.warning("Could not resolve Sonarr series ID for tmdbId=%s to trigger search", tmdb_id)
+            return
+
+        try:
+            if selected_seasons:
+                for season_num in selected_seasons:
+                    await self._post_json(
+                        "/sonarr/api/v3/command",
+                        {
+                            "name": "SeasonSearch",
+                            "seriesId": int(target_id),
+                            "seasonNumber": int(season_num),
+                        },
+                    )
+            else:
+                await self._post_json(
+                    "/sonarr/api/v3/command",
+                    {"name": "SeriesSearch", "seriesId": int(target_id)},
+                )
+        except Exception as err:
+            _LOGGER.warning("Failed to trigger Sonarr search for seriesId=%s: %s", target_id, err)
 
     @staticmethod
     def _apply_seasons(raw_seasons: list[Any], selected_seasons: list[int] | None) -> list[dict[str, Any]]:
@@ -189,31 +264,7 @@ class MediariumClient:
                 for s in raw_seasons
                 if isinstance(s, dict) and s.get("seasonNumber") is not None
             ]
-        return []
-
-    async def _get_root_folder(self, prefix: str, fallback: str) -> str:
-        """Fetch the first configured root folder path from Radarr or Sonarr."""
-        try:
-            folders = await self._get_json(f"/{prefix}/api/v3/rootfolder")
-            if isinstance(folders, list) and folders:
-                first_path = folders[0].get("path")
-                if first_path:
-                    return str(first_path)
-        except Exception as err:
-            _LOGGER.debug("Could not fetch %s root folders, using fallback %s: %s", prefix, fallback, err)
-        return fallback
-
-    async def _get_quality_profile_id(self, prefix: str, fallback: int = 1) -> int:
-        """Fetch the first configured quality profile ID from Radarr or Sonarr."""
-        try:
-            profiles = await self._get_json(f"/{prefix}/api/v3/qualityprofile")
-            if isinstance(profiles, list) and profiles:
-                first_id = profiles[0].get("id")
-                if first_id is not None:
-                    return int(first_id)
-        except Exception as err:
-            _LOGGER.debug("Could not fetch %s quality profiles, using fallback %s: %s", prefix, fallback, err)
-        return fallback
+        return list()
 
     async def async_create_request(
         self,
@@ -229,16 +280,20 @@ class MediariumClient:
 
         if media_type == "tv":
             lookup = await self._find_series_lookup(tmdb_id)
-            raw_seasons = lookup.get("seasons") if isinstance(lookup.get("seasons"), list) else []
+            raw_seasons = lookup.get("seasons") if isinstance(lookup.get("seasons"), list) else list()
             built_seasons = self._apply_seasons(raw_seasons, selected_seasons)
             root_folder = await self._get_root_folder("sonarr", "/data/shows")
-            quality_profile_id = lookup.get("qualityProfileId") or await self._get_quality_profile_id("sonarr", 1)
+            quality_profile_id = int(
+                lookup.get("qualityProfileId") or await self._get_quality_profile_id("sonarr", 1)
+            )
+            target_tvdb = lookup.get("tvdbId")
+            target_tmdb = lookup.get("tmdbId") or tmdb_id
 
             payload: dict[str, Any] = {
                 **(lookup if isinstance(lookup, dict) else {}),
                 "title": lookup.get("title") or f"Series {tmdb_id}",
-                "tvdbId": lookup.get("tvdbId") or tmdb_id,
-                "tmdbId": lookup.get("tmdbId") or tmdb_id,
+                "tvdbId": target_tvdb or tmdb_id,
+                "tmdbId": target_tmdb,
                 "qualityProfileId": quality_profile_id,
                 "rootFolderPath": root_folder,
                 "monitored": True,
@@ -250,13 +305,14 @@ class MediariumClient:
             }
 
             try:
-                return await self._post_json("/sonarr/api/v3/series", payload)
+                created = await self._post_json("/sonarr/api/v3/series", payload)
+                series_id = created.get("id") if isinstance(created, dict) else None
+                await self._trigger_series_search(series_id, target_tvdb, int(target_tmdb), selected_seasons)
+                return created
             except ClientResponseError as err:
                 if "SeriesExistsValidator" not in str(err.message):
                     raise
                 existing_list = await self.async_get_sonarr_series()
-                target_tvdb = lookup.get("tvdbId")
-                target_tmdb = lookup.get("tmdbId") or tmdb_id
                 existing = next(
                     (
                         s for s in existing_list
@@ -268,18 +324,27 @@ class MediariumClient:
                     ),
                     None,
                 )
-                if existing and existing.get("id") is not None and selected_seasons is not None:
-                    updated = {
-                        **existing,
-                        "monitored": True,
-                        "seasons": self._apply_seasons(existing.get("seasons") or [], selected_seasons),
-                    }
-                    return await self._put_json(f"/sonarr/api/v3/series/{existing['id']}", updated)
-                return existing or {"status": "already_exists", "tmdbId": tmdb_id}
+                if existing and existing.get("id") is not None:
+                    series_id = int(existing["id"])
+                    if selected_seasons is not None:
+                        updated = {
+                            **existing,
+                            "monitored": True,
+                            "seasons": self._apply_seasons(existing.get("seasons") or list(), selected_seasons),
+                        }
+                        res = await self._put_json(f"/sonarr/api/v3/series/{series_id}", updated)
+                    else:
+                        res = existing
+                    await self._trigger_series_search(series_id, target_tvdb, int(target_tmdb), selected_seasons)
+                    return res
+                await self._trigger_series_search(None, target_tvdb, int(target_tmdb), selected_seasons)
+                return {"status": "already_exists", "tmdbId": tmdb_id}
 
-        root_folder = await self._get_root_folder("radarr", "/data/movies")
-        quality_profile_id = int(lookup.get("qualityProfileId") or await self._get_quality_profile_id("radarr", 1))
         lookup = await self._find_movie_lookup(tmdb_id)
+        root_folder = await self._get_root_folder("radarr", "/data/movies")
+        quality_profile_id = int(
+            lookup.get("qualityProfileId") or await self._get_quality_profile_id("radarr", 1)
+        )
         payload = {
             **(lookup if isinstance(lookup, dict) else {}),
             "title": lookup.get("title") or f"Movie {tmdb_id}",

@@ -10,6 +10,7 @@
 
     setConfig(config) {
       this.config = {
+        ...config,
         title: config.title || "Mediarium",
         active_sensor: config.active_sensor || "sensor.mediarium_active_requests",
         results_sensor: config.results_sensor || "sensor.mediarium_search_results",
