@@ -88,8 +88,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         base_url=entry.data[CONF_URL],
         api_key=entry.data.get(CONF_API_KEY, ""),
     )
-    coordinator = MediariumCoordinator(hass, client, entry.data[CONF_URL])
+    coordinator = MediariumCoordinator(
+        hass,
+        client,
+        entry.data[CONF_URL],
+        days_back=int(entry.options.get("days_back", 1)),
+        days_ahead=int(entry.options.get("days_ahead", 0)),
+        tmdb_api_key=str(entry.options.get("tmdb_api_key", "")),
+        max_recent_movies=int(entry.options.get("max_recent_movies", 3)),
+    )
     await coordinator.async_config_entry_first_refresh()
+
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "client": client,
@@ -231,6 +241,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

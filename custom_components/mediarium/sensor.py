@@ -23,6 +23,8 @@ async def async_setup_entry(
         [
             MediariumActiveRequestsSensor(coordinator, entry.entry_id),
             MediariumSearchResultsSensor(entry.entry_id),
+            MediariumUpcomingShowsSensor(coordinator, entry.entry_id),
+            MediariumRecentDownloadsSensor(coordinator, entry.entry_id),
         ]
     )
 
@@ -80,3 +82,41 @@ class MediariumSearchResultsSensor(SensorEntity):
         self.async_on_remove(
             self.hass.bus.async_listen("mediarium_search_updated", _handle_search_updated)
         )
+
+
+class MediariumUpcomingShowsSensor(CoordinatorEntity[MediariumCoordinator], SensorEntity):
+    _attr_name = "Mediarium Upcoming Shows"
+    _attr_icon = "mdi:television-classic"
+
+    def __init__(self, coordinator: MediariumCoordinator, entry_id: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry_id}_upcoming_shows"
+
+    @property
+    def native_value(self) -> int:
+        data = self.coordinator.data.get("upcoming_shows") or []
+        return max(0, len(data) - 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "data": self.coordinator.data.get("upcoming_shows") or [],
+        }
+
+class MediariumRecentDownloadsSensor(CoordinatorEntity[MediariumCoordinator], SensorEntity):
+    _attr_name = "Mediarium Recent Downloads"
+    _attr_icon = "mdi:arrow-down-bold"
+
+    def __init__(self, coordinator: MediariumCoordinator, entry_id: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry_id}_recent_downloads"
+
+    @property
+    def native_value(self) -> str:
+        return "Online"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "data": self.coordinator.data.get("recent_downloads") or list(),
+        }

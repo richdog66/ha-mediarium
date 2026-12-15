@@ -81,6 +81,37 @@ class MediariumClient:
             return data.get("records") or data.get("items") or []
         return data if isinstance(data, list) else []
 
+    async def async_get_movies(self) -> list[dict[str, Any]]:
+        try:
+            payload = await self._get_json("/api/movies")
+            if isinstance(payload, dict):
+                items = payload.get("items") or payload.get("results") or list()
+                return items if isinstance(items, list) else list()
+            return payload if isinstance(payload, list) else list()
+        except Exception as err:
+            _LOGGER.debug("Could not fetch Mediarium movies: %s", err)
+            return list()
+
+    async def async_get_tmdb_trailer(self, tmdb_id: int | None, tmdb_api_key: str) -> str:
+        if not tmdb_id or not tmdb_api_key:
+            return ""
+        url = f"https://api.themoviedb.org/3/movie/{tmdb_id}/videos"
+        try:
+            async with self._session.get(url, params={"api_key": tmdb_api_key}) as resp:
+                if resp.status != 200:
+                    return ""
+                data = await resp.json()
+                results = data.get("results") or list()
+                for video in results:
+                    if video.get("site") == "YouTube" and video.get("type") == "Trailer" and video.get("key"):
+                        return f"https://www.youtube.com/watch?v={video['key']}"
+                for video in results:
+                    if video.get("site") == "YouTube" and video.get("key"):
+                        return f"https://www.youtube.com/watch?v={video['key']}"
+        except Exception as err:
+            _LOGGER.debug("Could not fetch TMDB trailer for %s: %s", tmdb_id, err)
+        return ""
+
     async def async_get_radarr_movies(self) -> list[dict[str, Any]]:
         data = await self._get_json("/radarr/api/v3/movie")
         return data if isinstance(data, list) else []
@@ -88,6 +119,14 @@ class MediariumClient:
     async def async_get_sonarr_series(self) -> list[dict[str, Any]]:
         data = await self._get_json("/sonarr/api/v3/series")
         return data if isinstance(data, list) else []
+
+    async def async_get_calendar(self) -> list[dict[str, Any]]:
+        try:
+            data = await self._get_json("/api/calendar")
+            return data if isinstance(data, list) else list()
+        except Exception as err:
+            _LOGGER.debug("Could not fetch Mediarium calendar: %s", err)
+            return list()
 
     async def async_search_movies(self, query: str) -> list[dict[str, Any]]:
         try:

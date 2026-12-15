@@ -6,8 +6,12 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -50,3 +54,74 @@ class MediariumConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> MediariumOptionsFlow:
+        return MediariumOptionsFlow()
+
+
+class MediariumOptionsFlow(config_entries.OptionsFlow):
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={
+                    "days_back": int(user_input["days_back"]),
+                    "days_ahead": int(user_input["days_ahead"]),
+                    "max_recent_movies": int(user_input["max_recent_movies"]),
+                    "tmdb_api_key": str(user_input.get("tmdb_api_key", "")).strip(),
+                },
+            )
+
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    "days_back",
+                    default=self.config_entry.options.get("days_back", 1),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=30,
+                        step=1,
+                        unit_of_measurement="days",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
+                    "days_ahead",
+                    default=self.config_entry.options.get("days_ahead", 0),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=30,
+                        step=1,
+                        unit_of_measurement="days",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
+                    "max_recent_movies",
+                    default=self.config_entry.options.get("max_recent_movies", 3),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1,
+                        max=20,
+                        step=1,
+                        unit_of_measurement="movies",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
+                    "tmdb_api_key",
+                    default=self.config_entry.options.get("tmdb_api_key", ""),
+                ): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

@@ -13,5 +13,19 @@
     "error": {
       "cannot_connect": "Failed to connect to Mediarium. Check the URL and network access."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mediarium Settings",
+        "description": "Configure upcoming shows range and recent movie downloads.",
+        "data": {
+          "days_back": "Days Back (Upcoming Shows)",
+          "days_ahead": "Days Ahead (Upcoming Shows)",
+          "max_recent_movies": "Max Recent Movies",
+          "tmdb_api_key": "TMDB API Key (Optional, for Trailers)"
+        }
+      }
+    }
   }
 }

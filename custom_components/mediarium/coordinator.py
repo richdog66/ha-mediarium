@@ -1,7 +1,8 @@
 # coordinator.py
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from homeassistant.util import dt as dt_util
 import logging
 from typing import Any
 
@@ -19,6 +20,10 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hass: HomeAssistant,
         client: MediariumClient,
         base_url: str = "http://localhost:8264",
+        days_back: int = 1,
+        days_ahead: int = 0,
+        tmdb_api_key: str = "",
+        max_recent_movies: int = 3,
     ) -> None:
         super().__init__(
             hass,
@@ -28,6 +33,34 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.client = client
         self.base_url = base_url.rstrip("/")
+        self.days_back = days_back
+        self.days_ahead = days_ahead
+        self.tmdb_api_key = tmdb_api_key
+        self.max_recent_movies = max_recent_movies
+        self._last_calendar_fetch: datetime | None = None
+        self._last_recent_fetch: datetime | None = None
+        self._trailer_cache: dict[int, str] = {}
+        self._cached_upcoming: list[dict[str, Any]] = [
+            {
+                "title_default": "$title",
+                "line1_default": "$episode",
+                "line2_default": "$release",
+                "line3_default": "$number",
+                "line4_default": "$studio",
+                "icon": "mdi:television-classic",
+            }
+        ]
+        self._cached_recent: list[dict[str, Any]] = [
+            {
+                "title_default": "$title",
+                "line1_default": "$release",
+                "line2_default": "$genres",
+                "line3_default": "$rating - $runtime",
+                "line4_default": "$studio",
+                "icon": "mdi:arrow-down-bold",
+            }
+        ]
+
 
     @staticmethod
     def _extract_poster_from_media(media_obj: dict[str, Any], media_type: str, base_url: str) -> str:
@@ -48,6 +81,153 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             path = poster if str(poster).startswith("/") else f"/{poster}"
             return f"https://image.tmdb.org/t/p/w185{path}"
         return str(poster)
+
+    async def _async_get_upcoming_shows(self) -> list[dict[str, Any]]:
+        now = dt_util.utcnow()
+        if (
+            self._last_calendar_fetch is not None
+            and (now - self._last_calendar_fetch) < timedelta(minutes=5)
+        ):
+            return self._cached_upcoming
+
+        today = dt_util.now().date()
+        min_date = today - timedelta(days=self.days_back)
+        max_date = today + timedelta(days=self.days_ahead)
+
+        card_items: list[dict[str, Any]] = [
+            {
+                "title_default": "$title",
+                "line1_default": "$episode",
+                "line2_default": "$release",
+                "line3_default": "$number",
+                "line4_default": "$studio",
+                "icon": "mdi:television-classic",
+            }
+        ]
+
+        entries: list[tuple[str, str, str, dict[str, Any]]] = []
+        raw_calendar = await self.client.async_get_calendar()
+        for entry in raw_calendar:
+            if not isinstance(entry, dict) or entry.get("kind") != "episode":
+                continue
+
+            rel_str = (entry.get("releaseDate") or "")[:10]
+            try:
+                rel_date = datetime.strptime(rel_str, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+
+            if min_date <= rel_date <= max_date:
+                season = int(entry.get("season") or 0)
+                episode = int(entry.get("episode") or 0)
+                ep_code = f"S{season:02d}E{episode:02d}"
+
+                subtitle = entry.get("subtitle") or ep_code
+                ep_title = subtitle.split("·", 1)[1].strip() if "·" in subtitle else subtitle
+
+                status_raw = (entry.get("status") or "").lower()
+                is_downloaded = status_raw in ("downloaded", "available", "file_present", "ready")
+                status_label = "Ready to Watch" if is_downloaded else "Upcoming"
+
+                poster = entry.get("posterUrl") or ""
+                if poster and poster.startswith("/"):
+                    poster = f"{self.base_url}{poster}"
+                fanart = entry.get("backdropUrl") or poster
+                if fanart and fanart.startswith("/"):
+                    fanart = f"{self.base_url}{fanart}"
+
+                entries.append(
+                    (
+                        rel_str,
+                        entry.get("title") or "",
+                        ep_code,
+                        {
+                            "title": entry.get("title") or "Unknown Show",
+                            "episode": ep_title,
+                            "number": ep_code,
+                            "release": f"{status_label} · {rel_str}",
+                            "airdate": f"{rel_str}T00:00:00Z",
+                            "poster": poster,
+                            "fanart": fanart,
+                            "flag": is_downloaded,
+                            "studio": "Downloaded" if is_downloaded else "Missing",
+                        },
+                    )
+                )
+
+        entries.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _, _, _, item in entries:
+            card_items.append(item)
+
+        self._cached_upcoming = card_items
+        self._last_calendar_fetch = now
+        return card_items
+
+    async def _async_get_recent_downloads(self) -> list[dict[str, Any]]:
+        now = dt_util.utcnow()
+        if (
+            self._last_recent_fetch is not None
+            and (now - self._last_recent_fetch) < timedelta(minutes=5)
+        ):
+            return self._cached_recent
+
+        card_items: list[dict[str, Any]] = [
+            {
+                "title_default": "$title",
+                "line1_default": "$release",
+                "line2_default": "$genres",
+                "line3_default": "$rating - $runtime",
+                "line4_default": "$studio",
+                "icon": "mdi:arrow-down-bold",
+            }
+        ]
+
+        movies = await self.client.async_get_movies()
+        count = 0
+        for m in movies:
+            if not isinstance(m, dict) or m.get("status") != "downloaded":
+                continue
+
+            tmdb_id = m.get("tmdbId")
+            trailer = ""
+            if tmdb_id and self.tmdb_api_key:
+                tid = int(tmdb_id)
+                if tid not in self._trailer_cache:
+                    self._trailer_cache[tid] = await self.client.async_get_tmdb_trailer(tid, self.tmdb_api_key)
+                trailer = self._trailer_cache[tid]
+
+            poster = m.get("posterUrl") or ""
+            if poster and poster.startswith("/"):
+                poster = f"{self.base_url}{poster}"
+            genres = ", ".join((m.get("genres") or list())[:2])
+            quality = m.get("quality") or ""
+            year = m.get("year") or ""
+            release_line = f"{str(m.get('status', 'downloaded')).title()} · {quality}".strip(" ·")
+
+            card_items.append(
+                {
+                    "title": m.get("title") or "Unknown Movie",
+                    "release": release_line,
+                    "airdate": m.get("releaseDate") or "",
+                    "poster": poster,
+                    "fanart": poster,
+                    "trailer": trailer,
+                    "flag": True,
+                    "runtime": f"{year}" if year else "",
+                    "studio": quality,
+                    "genres": genres,
+                    "rating": "",
+                    "summary": m.get("overview") or "",
+                }
+            )
+
+            count += 1
+            if count >= self.max_recent_movies:
+                break
+
+        self._cached_recent = card_items
+        self._last_recent_fetch = now
+        return card_items
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -134,10 +314,14 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         in_progress = sum(1 for item in tracked if not item.get("downloaded"))
+        upcoming_shows = await self._async_get_upcoming_shows()
+        recent_downloads = await self._async_get_recent_downloads()
 
         return {
             "count": len(tracked),
             "in_progress": in_progress,
             "items": tracked,
             "all_tracked": tracked,
+            "upcoming_shows": upcoming_shows,
+            "recent_downloads": recent_downloads,
         }
