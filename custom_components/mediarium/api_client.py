@@ -344,7 +344,6 @@ class MediariumClient:
             lookup = await self._find_series_lookup(tmdb_id)
             raw_seasons = lookup.get("seasons") if isinstance(lookup.get("seasons"), list) else list()
             built_seasons = self._apply_seasons(raw_seasons, selected_seasons)
-            root_folder = await self._get_root_folder("sonarr", "/data/shows")
             selected_root = root_folder or await self._get_root_folder("sonarr", "/data/shows")
             quality_profile_id = int(
                 lookup.get("qualityProfileId") or await self._get_quality_profile_id("sonarr", 1)
@@ -404,7 +403,6 @@ class MediariumClient:
                 return {"status": "already_exists", "tmdbId": tmdb_id}
 
         lookup = await self._find_movie_lookup(tmdb_id)
-        root_folder = await self._get_root_folder("radarr", "/data/movies")
         selected_root = root_folder or await self._get_root_folder("radarr", "/data/movies")
         quality_profile_id = int(
             lookup.get("qualityProfileId") or await self._get_quality_profile_id("radarr", 1)
