@@ -92,25 +92,43 @@ class MediariumClient:
             _LOGGER.debug("Could not fetch Mediarium movies: %s", err)
             return list()
 
-    async def async_get_tmdb_trailer(self, tmdb_id: int | None, tmdb_api_key: str) -> str:
+    async def async_get_tmdb_details(
+        self, tmdb_id: int | None, tmdb_api_key: str, media_type: str = "movie"
+    ) -> tuple[str, str]:
+        """Return (trailer_url, formatted_rating) from TMDB."""
         if not tmdb_id or not tmdb_api_key:
-            return ""
-        url = f"https://api.themoviedb.org/3/movie/{tmdb_id}/videos"
+            return "", ""
+        endpoint = "tv" if media_type == "tv" else "movie"
+        tmdb_host = "api.themoviedb.org"
+        yt_host = "youtube.com"
+        url = f"https://{tmdb_host}/3/{endpoint}/{tmdb_id}"
         try:
-            async with self._session.get(url, params={"api_key": tmdb_api_key}) as resp:
+            async with self._session.get(
+                url, params={"api_key": tmdb_api_key, "append_to_response": "videos"}
+            ) as resp:
                 if resp.status != 200:
-                    return ""
+                    return "", ""
                 data = await resp.json()
-                results = data.get("results") or list()
+
+                vote_avg = data.get("vote_average")
+                rating_str = f"★ {float(vote_avg):.1f}" if vote_avg and float(vote_avg) > 0 else ""
+
+                trailer_url = ""
+                results = (data.get("videos") or {}).get("results") or list()
                 for video in results:
                     if video.get("site") == "YouTube" and video.get("type") == "Trailer" and video.get("key"):
-                        return f"https://www.youtube.com/watch?v={video['key']}"
-                for video in results:
-                    if video.get("site") == "YouTube" and video.get("key"):
-                        return f"https://www.youtube.com/watch?v={video['key']}"
+                        trailer_url = f"https://{yt_host}/watch?v={video['key']}"
+                        break
+                if not trailer_url:
+                    for video in results:
+                        if video.get("site") == "YouTube" and video.get("key"):
+                            trailer_url = f"https://{yt_host}/watch?v={video['key']}"
+                            break
+
+                return trailer_url, rating_str
         except Exception as err:
-            _LOGGER.debug("Could not fetch TMDB trailer for %s: %s", tmdb_id, err)
-        return ""
+            _LOGGER.debug("Could not fetch TMDB %s details for %s: %s", endpoint, tmdb_id, err)
+        return "", ""
 
     async def async_get_radarr_movies(self) -> list[dict[str, Any]]:
         data = await self._get_json("/radarr/api/v3/movie")

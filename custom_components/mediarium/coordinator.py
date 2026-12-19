@@ -39,14 +39,14 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.max_recent_movies = max_recent_movies
         self._last_calendar_fetch: datetime | None = None
         self._last_recent_fetch: datetime | None = None
-        self._trailer_cache: dict[int, str] = {}
+        self._trailer_cache: dict[tuple[str, int], tuple[str, str]] = {}
         self._cached_upcoming: list[dict[str, Any]] = [
             {
                 "title_default": "$title",
                 "line1_default": "$episode",
-                "line2_default": "$release",
-                "line3_default": "$number",
-                "line4_default": "$studio",
+                "line2_default": "$number",
+                "line3_default": "$rating",
+                "line4_default": "$genres",
                 "icon": "mdi:television-classic",
             }
         ]
@@ -55,7 +55,7 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "title_default": "$title",
                 "line1_default": "$release",
                 "line2_default": "$genres",
-                "line3_default": "$rating - $runtime",
+                "line3_default": "$rating",
                 "line4_default": "$studio",
                 "icon": "mdi:arrow-down-bold",
             }
@@ -98,14 +98,28 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "title_default": "$title",
                 "line1_default": "$episode",
-                "line2_default": "$release",
-                "line3_default": "$number",
-                "line4_default": "$studio",
+                "line2_default": "$number",
+                "line3_default": "$rating",
+                "line4_default": "$genres",
                 "icon": "mdi:television-classic",
             }
         ]
 
-        entries: list[tuple[str, str, str, dict[str, Any]]] = []
+        series_tmdb_by_title: dict[str, int] = {}
+        series_genres_by_title: dict[str, str] = {}
+        try:
+            for s in await self.client.async_get_sonarr_series():
+                if isinstance(s, dict) and s.get("title"):
+                    title_key = str(s["title"]).lower()
+                    if s.get("tmdbId"):
+                        series_tmdb_by_title[title_key] = int(s["tmdbId"])
+                    genres_list = s.get("genres") or list()
+                    if genres_list:
+                        series_genres_by_title[title_key] = ", ".join(genres_list[:2])
+        except Exception as err:
+            _LOGGER.debug("Could not fetch Sonarr series metadata for calendar: %s", err)
+
+        entries: list[tuple[str, str, str, dict[str, Any]]] = list()
         raw_calendar = await self.client.async_get_calendar()
         for entry in raw_calendar:
             if not isinstance(entry, dict) or entry.get("kind") != "episode":
@@ -129,9 +143,23 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 is_downloaded = status_raw in ("downloaded", "available", "file_present", "ready")
                 status_label = "Ready to Watch" if is_downloaded else "Upcoming"
 
+                show_title = entry.get("title") or "Unknown Show"
+                title_key = show_title.lower()
+                tmdb_id = entry.get("tmdbId") or series_tmdb_by_title.get(title_key)
+                trailer, rating = "", ""
+                if tmdb_id and self.tmdb_api_key:
+                    cache_key = ("tv", int(tmdb_id))
+                    if cache_key not in self._trailer_cache:
+                        self._trailer_cache[cache_key] = await self.client.async_get_tmdb_details(
+                            int(tmdb_id), self.tmdb_api_key, media_type="tv"
+                        )
+                    trailer, rating = self._trailer_cache[cache_key]
+
                 poster = entry.get("posterUrl") or ""
                 if poster and poster.startswith("/"):
                     poster = f"{self.base_url}{poster}"
+                genres_raw = entry.get("genres") or list()
+                genres = ", ".join(genres_raw[:2]) if genres_raw else series_genres_by_title.get(title_key, "")
                 fanart = entry.get("backdropUrl") or poster
                 if fanart and fanart.startswith("/"):
                     fanart = f"{self.base_url}{fanart}"
@@ -139,16 +167,19 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 entries.append(
                     (
                         rel_str,
-                        entry.get("title") or "",
+                        show_title,
                         ep_code,
                         {
-                            "title": entry.get("title") or "Unknown Show",
+                            "title": show_title,
                             "episode": ep_title,
                             "number": ep_code,
                             "release": f"{status_label} · {rel_str}",
                             "airdate": f"{rel_str}T00:00:00Z",
                             "poster": poster,
                             "fanart": fanart,
+                            "trailer": trailer,
+                            "genres": genres,
+                            "rating": rating,
                             "flag": is_downloaded,
                             "studio": "Downloaded" if is_downloaded else "Missing",
                         },
@@ -176,7 +207,7 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "title_default": "$title",
                 "line1_default": "$release",
                 "line2_default": "$genres",
-                "line3_default": "$rating - $runtime",
+                "line3_default": "$rating",
                 "line4_default": "$studio",
                 "icon": "mdi:arrow-down-bold",
             }
@@ -189,12 +220,14 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
 
             tmdb_id = m.get("tmdbId")
-            trailer = ""
+            trailer, rating = "", ""
             if tmdb_id and self.tmdb_api_key:
-                tid = int(tmdb_id)
-                if tid not in self._trailer_cache:
-                    self._trailer_cache[tid] = await self.client.async_get_tmdb_trailer(tid, self.tmdb_api_key)
-                trailer = self._trailer_cache[tid]
+                cache_key = ("movie", int(tmdb_id))
+                if cache_key not in self._trailer_cache:
+                    self._trailer_cache[cache_key] = await self.client.async_get_tmdb_details(
+                        int(tmdb_id), self.tmdb_api_key, media_type="movie"
+                    )
+                trailer, rating = self._trailer_cache[cache_key]
 
             poster = m.get("posterUrl") or ""
             if poster and poster.startswith("/"):
@@ -207,16 +240,16 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             card_items.append(
                 {
                     "title": m.get("title") or "Unknown Movie",
-                    "release": release_line,
+                    "release": "",
                     "airdate": m.get("releaseDate") or "",
                     "poster": poster,
                     "fanart": poster,
                     "trailer": trailer,
                     "flag": True,
                     "runtime": f"{year}" if year else "",
-                    "studio": quality,
+                    "studio": "",
                     "genres": genres,
-                    "rating": "",
+                    "rating": rating,
                     "summary": m.get("overview") or "",
                 }
             )
