@@ -112,7 +112,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def handle_search_media(call: ServiceCall) -> ServiceResponse:
         query: str = call.data["query"]
         media_type: str = call.data.get("media_type", "multi")
-        results: list[dict[str, Any]] = []
+        results: list[dict[str, Any]] = list()
 
         if media_type in ("movie", "multi"):
             existing_movies: dict[int, dict[str, Any]] = {}
@@ -122,6 +122,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         existing_movies[int(em["tmdbId"])] = em
             except Exception:
                 pass
+
+            movie_root_folders = await client.async_get_root_folders("radarr")
 
             for m in await client.async_search_movies(query):
                 tmdb_id = m.get("tmdbId") or m.get("id")
@@ -139,6 +141,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         "poster": _extract_poster(m, entry.data[CONF_URL], "movie"),
                         "overview": m.get("overview", ""),
                         "available": is_available,
+                        "rootFolders": movie_root_folders,
                     }
                 )
 
@@ -154,6 +157,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                             existing_series_tvdb[int(es["tvdbId"])] = es
             except Exception:
                 pass
+
+            tv_root_folders = await client.async_get_root_folders("sonarr")
 
             for s in await client.async_search_tv(query):
                 tmdb_id = s.get("tmdbId") or s.get("id")
@@ -185,6 +190,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         "seasons": _extract_seasons(s),
                         "availableSeasons": _extract_available_seasons(existing or s),
                         "available": is_available,
+                        "rootFolders": tv_root_folders,
                     }
                 )
 
@@ -194,10 +200,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         media_type: str = call.data["media_type"]
         tmdb_id: int = call.data["tmdb_id"]
         seasons: Any = call.data.get("seasons")
+        root_folder: str | None = call.data.get("root_folder")
         created = await client.async_create_request(
             media_type=media_type,
             tmdb_id=tmdb_id,
             seasons=seasons,
+            root_folder=root_folder,
         )
         await coordinator.async_request_refresh()
         hass.bus.async_fire(
@@ -207,6 +215,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "media_type": media_type,
                 "tmdb_id": tmdb_id,
                 "seasons": seasons,
+                "root_folder": root_folder,
             },
         )
 
@@ -236,6 +245,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     vol.Coerce(int),
                     [vol.Coerce(int)],
                 ),
+                vol.Optional("root_folder"): cv.string,
             }
         ),
     )

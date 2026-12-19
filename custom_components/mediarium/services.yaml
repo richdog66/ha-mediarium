@@ -55,3 +55,9 @@ request_media:
       example: "[1, 2]"
       selector:
         object:
+    root_folder:
+      name: Root folder
+      description: Optional destination root folder path (e.g. /data/movies or /data/holiday). Uses the first configured root folder if omitted.
+      example: "/data/movies"
+      selector:
+        text:

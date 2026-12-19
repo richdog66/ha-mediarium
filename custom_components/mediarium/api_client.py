@@ -199,16 +199,20 @@ class MediariumClient:
                     return s
         return {}
 
-    async def _get_root_folder(self, prefix: str, fallback: str) -> str:
+    async def async_get_root_folders(self, prefix: str) -> list[str]:
+        """Return all configured root folder paths for radarr or sonarr."""
         try:
             folders = await self._get_json(f"/{prefix}/api/v3/rootfolder")
-            if isinstance(folders, list) and folders:
-                first_path = folders[0].get("path")
-                if first_path:
-                    return str(first_path)
+            if isinstance(folders, list):
+                return [str(f["path"]) for f in folders if isinstance(f, dict) and f.get("path")]
         except Exception as err:
-            _LOGGER.debug("Could not fetch %s root folders, using fallback %s: %s", prefix, fallback, err)
-        return fallback
+            _LOGGER.debug("Could not fetch %s root folders: %s", prefix, err)
+        return list()
+
+    async def _get_root_folder(self, prefix: str, fallback: str) -> str:
+        """Fetch the first configured root folder path from Radarr or Sonarr."""
+        paths = await self.async_get_root_folders(prefix)
+        return paths[0] if paths else fallback
 
     async def _get_quality_profile_id(self, prefix: str, fallback: int = 1) -> int:
         try:
@@ -328,6 +332,7 @@ class MediariumClient:
         media_type: str,
         tmdb_id: int,
         seasons: list[int] | int | None = None,
+        root_folder: str | None = None,
     ) -> Any:
         selected_seasons: list[int] | None = None
         if isinstance(seasons, int):
@@ -340,6 +345,7 @@ class MediariumClient:
             raw_seasons = lookup.get("seasons") if isinstance(lookup.get("seasons"), list) else list()
             built_seasons = self._apply_seasons(raw_seasons, selected_seasons)
             root_folder = await self._get_root_folder("sonarr", "/data/shows")
+            selected_root = root_folder or await self._get_root_folder("sonarr", "/data/shows")
             quality_profile_id = int(
                 lookup.get("qualityProfileId") or await self._get_quality_profile_id("sonarr", 1)
             )
@@ -399,6 +405,7 @@ class MediariumClient:
 
         lookup = await self._find_movie_lookup(tmdb_id)
         root_folder = await self._get_root_folder("radarr", "/data/movies")
+        selected_root = root_folder or await self._get_root_folder("radarr", "/data/movies")
         quality_profile_id = int(
             lookup.get("qualityProfileId") or await self._get_quality_profile_id("radarr", 1)
         )
@@ -430,5 +437,11 @@ class MediariumClient:
         media_type: str,
         tmdb_id: int,
         seasons: list[int] | int | None = None,
+        root_folder: str | None = None,
     ) -> Any:
-        return await self.async_create_request(media_type=media_type, tmdb_id=tmdb_id, seasons=seasons)
+        return await self.async_create_request(
+            media_type=media_type,
+            tmdb_id=tmdb_id,
+            seasons=seasons,
+            root_folder=root_folder,
+        )

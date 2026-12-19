@@ -44,9 +44,9 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "title_default": "$title",
                 "line1_default": "$episode",
-                "line2_default": "$number",
-                "line3_default": "$rating",
-                "line4_default": "$genres",
+                "line2_default": "$rating - $number",
+                "line3_default": "$genres",
+                "line4_default": "$release",
                 "icon": "mdi:television-classic",
             }
         ]
@@ -98,9 +98,9 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "title_default": "$title",
                 "line1_default": "$episode",
-                "line2_default": "$number",
-                "line3_default": "$rating",
-                "line4_default": "$genres",
+                "line2_default": "$rating - $number",
+                "line3_default": "$genres",
+                "line4_default": "$release",
                 "icon": "mdi:television-classic",
             }
         ]
@@ -125,11 +125,26 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not isinstance(entry, dict) or entry.get("kind") != "episode":
                 continue
 
-            rel_str = (entry.get("releaseDate") or "")[:10]
-            try:
-                rel_date = datetime.strptime(rel_str, "%Y-%m-%d").date()
-            except ValueError:
-                continue
+            raw_dt_str = entry.get("airAt") or entry.get("releaseDate") or ""
+            parsed_dt = dt_util.parse_datetime(str(raw_dt_str))
+            if parsed_dt is not None:
+                local_dt = dt_util.as_local(parsed_dt)
+                rel_date = local_dt.date()
+                rel_str = rel_date.isoformat()
+                day_str = local_dt.strftime("%A")
+                date_str = f"{local_dt.strftime('%b')} {local_dt.day}"
+                air_time_str = local_dt.strftime("%I:%M %p").lstrip("0")
+                release_display = f"{day_str} · {date_str} · {air_time_str}"
+                airdate_iso = local_dt.isoformat()
+            else:
+                rel_str = str(raw_dt_str)[:10]
+                try:
+                    rel_date = datetime.strptime(rel_str, "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                air_time_str = ""
+                release_display = rel_str
+                airdate_iso = f"{rel_str}T00:00:00Z"
 
             if min_date <= rel_date <= max_date:
                 season = int(entry.get("season") or 0)
@@ -141,7 +156,6 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
                 status_raw = (entry.get("status") or "").lower()
                 is_downloaded = status_raw in ("downloaded", "available", "file_present", "ready")
-                status_label = "Ready to Watch" if is_downloaded else "Upcoming"
 
                 show_title = entry.get("title") or "Unknown Show"
                 title_key = show_title.lower()
@@ -173,13 +187,14 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "title": show_title,
                             "episode": ep_title,
                             "number": ep_code,
-                            "release": f"{status_label} · {rel_str}",
-                            "airdate": f"{rel_str}T00:00:00Z",
+                            "release": release_display,
                             "poster": poster,
                             "fanart": fanart,
                             "trailer": trailer,
                             "genres": genres,
                             "rating": rating,
+                            "airdate": airdate_iso,
+                            "airtime": air_time_str,
                             "flag": is_downloaded,
                             "studio": "Downloaded" if is_downloaded else "Missing",
                         },

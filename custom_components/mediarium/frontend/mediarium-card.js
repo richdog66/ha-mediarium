@@ -124,6 +124,25 @@
       }
     }
 
+    _rootFolderSelectorHtml(result, idx) {
+      const folders = Array.isArray(result.rootFolders) ? result.rootFolders : [];
+      if (folders.length <= 1) return "";
+      return `
+        <select
+          class="med-folder-select"
+          data-idx="${idx}"
+          style="padding: 6px 8px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font-size: 12px; max-width: 140px;"
+        >
+          ${folders
+            .map((path) => {
+              const label = path.split("/").filter(Boolean).pop() || path;
+              return `<option value="${path}" title="${path}">${label}</option>`;
+            })
+            .join("")}
+        </select>
+      `;
+    }
+
     _seasonSelectorHtml(result, idx) {
       if (result.mediaType !== "tv") return "";
       const seasons = Array.isArray(result.seasons) && result.seasons.length > 0
@@ -151,7 +170,7 @@
       `;
     }
 
-    async _requestItem(mediaType, tmdbId, btnEl, seasonVal) {
+    async _requestItem(mediaType, tmdbId, btnEl, seasonVal, rootFolderVal) {
       btnEl.disabled = true;
       btnEl.textContent = "Requesting...";
       const payload = {
@@ -160,6 +179,9 @@
       };
       if (mediaType === "tv" && seasonVal && seasonVal !== "all") {
         payload.seasons = [Number(seasonVal)];
+      }
+      if (rootFolderVal) {
+        payload.root_folder = rootFolderVal;
       }
       try {
         await this._hass.callService("mediarium", "request_media", payload);
@@ -221,13 +243,14 @@
                       </div>
                     </div>
                   </div>
-                  <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto;">
+                  <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto;">
                     ${
                       r.available
                         ? `<span style="padding: 6px 12px; border-radius: 6px; border: 1px solid var(--success-color, #4caf50); color: var(--success-color, #4caf50); font-weight: 600; font-size: 13px; white-space: nowrap;">
                             Available
                           </span>`
                         : `${this._seasonSelectorHtml(r, idx)}
+                          ${this._rootFolderSelectorHtml(r, idx)}
                           <button
                             class="med-req-btn"
                             data-idx="${idx}"
@@ -250,7 +273,9 @@
               const idx = btn.dataset.idx;
               const selectEl = resultsContainer.querySelector(`.med-season-select[data-idx="${idx}"]`);
               const seasonVal = selectEl ? selectEl.value : "all";
-              this._requestItem(btn.dataset.type, btn.dataset.id, btn, seasonVal);
+              const folderEl = resultsContainer.querySelector(`.med-folder-select[data-idx="${idx}"]`);
+              const rootFolderVal = folderEl ? folderEl.value : null;
+              this._requestItem(btn.dataset.type, btn.dataset.id, btn, seasonVal, rootFolderVal);
             });
           });
         } else if (resultsContainer) {
