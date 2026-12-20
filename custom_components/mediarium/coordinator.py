@@ -40,6 +40,7 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_calendar_fetch: datetime | None = None
         self._last_recent_fetch: datetime | None = None
         self._trailer_cache: dict[tuple[str, int], tuple[str, str]] = {}
+        self._score_cache: dict[tuple[str, int], str] = {}
         self._cached_upcoming: list[dict[str, Any]] = [
             {
                 "title_default": "$title",
@@ -54,8 +55,8 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "title_default": "$title",
                 "line1_default": "$release",
-                "line2_default": "$genres",
-                "line3_default": "$rating",
+                "line2_default": "$rating",
+                "line3_default": "$genres",
                 "line4_default": "$studio",
                 "icon": "mdi:arrow-down-bold",
             }
@@ -107,12 +108,15 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         series_tmdb_by_title: dict[str, int] = {}
         series_genres_by_title: dict[str, str] = {}
+        series_imdb_by_title: dict[str, str] = {}
         try:
             for s in await self.client.async_get_sonarr_series():
                 if isinstance(s, dict) and s.get("title"):
                     title_key = str(s["title"]).lower()
                     if s.get("tmdbId"):
                         series_tmdb_by_title[title_key] = int(s["tmdbId"])
+                    if s.get("imdbId"):
+                        series_imdb_by_title[title_key] = str(s["imdbId"])
                     genres_list = s.get("genres") or list()
                     if genres_list:
                         series_genres_by_title[title_key] = ", ".join(genres_list[:2])
@@ -169,6 +173,18 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                     trailer, rating = self._trailer_cache[cache_key]
 
+                imdb_id = entry.get("imdbId") or series_imdb_by_title.get(title_key, "")
+                score_str = ""
+                if tmdb_id and imdb_id:
+                    score_key = ("tv", int(tmdb_id))
+                    if score_key not in self._score_cache:
+                        self._score_cache[score_key] = await self.client.async_get_scores(
+                            int(tmdb_id), media_type="tv", imdb_id=imdb_id
+                        )
+                    score_str = self._score_cache[score_key]
+
+                combined_rating = " · ".join(p for p in (rating, score_str) if p)
+
                 poster = entry.get("posterUrl") or ""
                 if poster and poster.startswith("/"):
                     poster = f"{self.base_url}{poster}"
@@ -192,7 +208,7 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "fanart": fanart,
                             "trailer": trailer,
                             "genres": genres,
-                            "rating": rating,
+                            "rating": combined_rating,
                             "airdate": airdate_iso,
                             "airtime": air_time_str,
                             "flag": is_downloaded,
@@ -221,8 +237,8 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "title_default": "$title",
                 "line1_default": "$release",
-                "line2_default": "$genres",
-                "line3_default": "$rating",
+                "line2_default": "$rating",
+                "line3_default": "$genres",
                 "line4_default": "$studio",
                 "icon": "mdi:arrow-down-bold",
             }
@@ -244,6 +260,17 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 trailer, rating = self._trailer_cache[cache_key]
 
+            if tmdb_id:
+                score_key = ("movie", int(tmdb_id))
+                if score_key not in self._score_cache:
+                    imdb_id = await self.client.async_get_movie_imdb_id(int(tmdb_id))
+                    self._score_cache[score_key] = await self.client.async_get_scores(
+                        int(tmdb_id), media_type="movie", imdb_id=imdb_id
+                    )
+                score_str = self._score_cache[score_key]
+
+            combined_rating = " · ".join(p for p in (rating, score_str) if p)
+
             poster = m.get("posterUrl") or ""
             if poster and poster.startswith("/"):
                 poster = f"{self.base_url}{poster}"
@@ -264,7 +291,7 @@ class MediariumCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "runtime": f"{year}" if year else "",
                     "studio": "",
                     "genres": genres,
-                    "rating": rating,
+                    "rating": combined_rating,
                     "summary": m.get("overview") or "",
                 }
             )

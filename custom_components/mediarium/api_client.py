@@ -111,7 +111,7 @@ class MediariumClient:
                 data = await resp.json()
 
                 vote_avg = data.get("vote_average")
-                rating_str = f"★ {float(vote_avg):.1f}" if vote_avg and float(vote_avg) > 0 else ""
+                rating_str = f"⭐ {float(vote_avg):.1f}" if vote_avg and float(vote_avg) > 0 else ""
 
                 trailer_url = ""
                 results = (data.get("videos") or {}).get("results") or list()
@@ -129,6 +129,53 @@ class MediariumClient:
         except Exception as err:
             _LOGGER.debug("Could not fetch TMDB %s details for %s: %s", endpoint, tmdb_id, err)
         return "", ""
+
+    async def async_get_movie_imdb_id(self, tmdb_id: int | None) -> str:
+        """Fetch the IMDb ID for a movie from Mediarium's TMDB proxy endpoint."""
+        if not tmdb_id:
+            return ""
+        try:
+            data = await self._get_json(f"/api/tmdb/movies/{tmdb_id}")
+            if isinstance(data, dict):
+                ext = data.get("externalIds") or data.get("external_ids") or {}
+                imdb_id = (
+                    data.get("imdbId")
+                    or data.get("imdb_id")
+                    or (ext.get("imdbId") if isinstance(ext, dict) else None)
+                    or (ext.get("imdb_id") if isinstance(ext, dict) else None)
+                )
+                return str(imdb_id) if imdb_id else ""
+        except Exception as err:
+            _LOGGER.debug("Could not fetch movie IMDb ID for tmdbId=%s: %s", tmdb_id, err)
+        return ""
+
+    async def async_get_scores(
+        self,
+        tmdb_id: int | None,
+        media_type: str = "movie",
+        imdb_id: str | None = None,
+    ) -> str:
+        """Return a formatted IMDb / Rotten Tomatoes score string from Mediarium."""
+        if not tmdb_id or not imdb_id:
+            return ""
+        endpoint = "tv" if media_type == "tv" else "movie"
+        try:
+            data = await self._get_json(
+                f"/api/scores/{endpoint}/{tmdb_id}",
+                params={"imdb": imdb_id},
+            )
+            if isinstance(data, dict) and data.get("set"):
+                scores = data.get("scores") or {}
+                if isinstance(scores, dict):
+                    parts: list[str] = list()
+                    if scores.get("imdb"):
+                        parts.append(f"🎬 {scores['imdb']}")
+                    if scores.get("rottenTomatoes"):
+                        parts.append(f"🍅 {scores['rottenTomatoes']}%")
+                    return " · ".join(parts)
+        except Exception as err:
+            _LOGGER.debug("Could not fetch Mediarium scores for %s %s: %s", endpoint, tmdb_id, err)
+        return ""
 
     async def async_get_radarr_movies(self) -> list[dict[str, Any]]:
         data = await self._get_json("/radarr/api/v3/movie")
